@@ -173,7 +173,7 @@ footer.disclaimer{max-width:1080px;margin:0 auto;padding:0 16px 16px;font-size:1
   <button data-tab="emotion" onclick="switchTab('emotion')">情绪</button>
   <button data-tab="sector" onclick="switchTab('sector')">板块</button>
   <button data-tab="stock" onclick="switchTab('stock')">个股</button>
-  <button data-tab="score" onclick="switchTab('score')">评分</button>
+  <button data-tab="lhb" onclick="switchTab('lhb')">机构席位</button>
   <button data-tab="review" onclick="switchTab('review')">复盘</button>
 </nav>
 
@@ -278,8 +278,8 @@ footer.disclaimer{max-width:1080px;margin:0 auto;padding:0 16px 16px;font-size:1
     </div>
   </section>
 
-  <section class="panel" id="panel-score">
-    <div class="score-grid" id="scoreGrid"></div>
+  <section class="panel" id="panel-lhb">
+    <div id="lhbList"></div>
   </section>
 
   <section class="panel" id="panel-review">
@@ -315,8 +315,10 @@ const CLOUD_CONFIG = {
 let cloud = null;
 let SNAPS = [];        // 全部 daily_snapshot（升序）
 let STOCKS_ALL = [];   // 全部 stock_daily
+let LHB_ALL = [];      // 全部机构席位龙虎榜
 let CUR = null;        // 当前选中快照
 let CUR_STOCKS = [];   // 当前日期个股
+let CUR_LHB = [];      // 当前日期机构席位
 
 // ===== 工具函数 =====
 function fmt(n){ if(n===null||n===undefined) return "—"; return n>=0?"+"+Number(n).toFixed(2):Number(n).toFixed(2) }
@@ -339,9 +341,13 @@ async function boot(){
     const { data: stocks, error: e2 } = await cloud.database
       .from('stock_daily').select('*').order('trade_date', { ascending: true });
     if (e2) throw e2;
+    const { data: lhb, error: e3 } = await cloud.database
+      .from('lhb_institution').select('*').order('trade_date', { ascending: true });
+    if (e3) throw e3;
 
     SNAPS = snaps || [];
     STOCKS_ALL = stocks || [];
+    LHB_ALL = lhb || [];
     if (SNAPS.length === 0) {
       document.getElementById('loadHint').textContent = '数据库暂无历史数据。';
       return;
@@ -383,8 +389,9 @@ function selectDate(date){
   for (let i=0;i<sel.options.length;i++){ if(sel.options[i].value===date){ sel.selectedIndex=i; break; } }
   CUR = SNAPS.find(s => dkey(s.trade_date) === date) || null;
   CUR_STOCKS = STOCKS_ALL.filter(s => dkey(s.trade_date) === date);
+  CUR_LHB = LHB_ALL.filter(s => dkey(s.trade_date) === date);
   if (!CUR) return;
-  renderOverview(); renderEmotion(); renderSector(); renderStocks(); renderScores(); renderReview();
+  renderOverview(); renderEmotion(); renderSector(); renderStocks(); renderLhb(); renderReview();
 }
 
 function switchTab(t){
@@ -624,21 +631,29 @@ function renderStocks(){
   document.getElementById('gradeList').innerHTML = html;
 }
 
-// ===== 评分 =====
-function renderScores(){
-  document.getElementById('scoreGrid').innerHTML = CUR_STOCKS.map(s=>{
-    const dims = s.dims_json || {trend:0,vol:0,strength:0,sector:0,risk:0};
-    const dimDefs = [["趋势",dims.trend,30],["量价",dims.vol,20],["强度",dims.strength,20],["板块",dims.sector,15],["风险",dims.risk,15]];
-    const dimRows = dimDefs.map(d=>`<div class="dim-row"><div class="dn">${d[0]}</div><div class="db"><div class="df" style="width:${(d[1]/d[2]*100).toFixed(0)}%"></div></div><div class="dv">${d[1]}</div></div>`).join("");
-    const total = s.total_score||0;
-    return `<div class="score-card">
-      <div class="score-top"><div class="nm">${esc(s.name)}</div>
-        <div class="ring"><svg width="50" height="50"><circle cx="25" cy="25" r="20" stroke="var(--bg)" stroke-width="5" fill="none"/><circle cx="25" cy="25" r="20" stroke="var(--accent)" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="${(126-126*total/100).toFixed(1)}"/></svg><div class="num">${total}</div></div>
-      </div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:8px"><span class="${cls(s.chg)}">${fmt(s.chg)}%</span> · ${esc(s.sector)} · <span class="grade g-${s.grade}" style="vertical-align:middle">${s.grade}</span></div>
-      ${dimRows}
-    </div>`;
-  }).join("");
+// ===== 机构席位 =====
+function renderLhb(){
+  const fmtAmt = (n) => {
+    if(n==null || n===0) return '—';
+    const abs = Math.abs(n);
+    if(abs >= 1e8) return (n/1e8).toFixed(2)+'亿';
+    return (n/1e4).toFixed(0)+'万';
+  };
+  const buy = CUR_LHB.filter(x => (x.inst_buy_amt||0) > 0).sort((a,b)=>(b.inst_buy_amt||0)-(a.inst_buy_amt||0));
+  const sell = CUR_LHB.filter(x => (x.inst_buy_amt||0) < 0).sort((a,b)=>(a.inst_buy_amt||0)-(b.inst_buy_amt||0));
+  const th = `<tr><th>股票</th><th>机构席位</th><th>机构买入额</th><th>机构占比</th><th>净买入额</th><th>排名</th></tr>`;
+  const row = x => `<tr>
+    <td><div class="nm">${esc(x.name)}</div><div class="code">${esc(x.code)}</div></td>
+    <td>${x.inst_buy_branch_count||0}</td>
+    <td class="${(x.inst_buy_amt||0)>0?'up':'down'}">${fmtAmt(x.inst_buy_amt)}</td>
+    <td>${(x.inst_buy_rate!=null && x.inst_buy_rate!==0)?x.inst_buy_rate+'%':'—'}</td>
+    <td class="${(x.net_buy_amt||0)>0?'up':'down'}">${fmtAmt(x.net_buy_amt)}</td>
+    <td>${x.rank||''}</td>
+  </tr>`;
+  const table = (rows) => rows.length ? `<table style="margin-top:8px">${th}${rows.map(row).join('')}</table>` : '<div style="font-size:13px;color:var(--muted)">当日无数据</div>';
+  let html = `<div class="card"><h2>机构净买入 <span class="hint">机构专用席位 · 金额为正表示净买入</span></h2>${table(buy)}</div>`;
+  html += `<div class="card"><h2>机构净卖出 <span class="hint">金额为负表示净卖出</span></h2>${table(sell)}</div>`;
+  document.getElementById('lhbList').innerHTML = html;
 }
 
 // ===== 复盘 =====

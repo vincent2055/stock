@@ -14,10 +14,13 @@
 """
 import urllib.request, json, time, os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, timedelta
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 UA = {'Referer': 'https://quote.eastmoney.com', 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
 UT = 'bd1d9ddb04089700cf9c27f6f7426281'
+# K线起始日动态往前推约1年（覆盖 m6 的 120 交易日，避免跨年硬编码失效）
+KLINE_BEG = (date.today() - timedelta(days=400)).strftime('%Y%m%d')
 
 def get(url, retries=3, timeout=15):
     for i in range(retries):
@@ -56,7 +59,7 @@ def board_kline(bk):
     else:
         secid = '90.' + bk
     url = (f'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&klt=101&fqt=1'
-           f'&beg=20260401&end=20991231&fields1=f1,f2,f3&fields2=f51,f53')
+           f'&beg={KLINE_BEG}&end=20991231&fields1=f1,f2,f3&fields2=f51,f53')
     d = get(url)
     if not d or 'data' not in d or not d['data'] or not d['data'].get('klines'):
         return None
@@ -69,12 +72,7 @@ def calc_periods(closes):
         if back <= 0 or back >= n:
             return None
         return round((last / closes[-(back + 1)][1] - 1) * 100, 2)
-    m6 = None
-    for i, (dt, _) in enumerate(closes):
-        if dt >= '2026-05-27':
-            m6 = round((last / closes[i][1] - 1) * 100, 2)
-            break
-    return {'today': pct(1), 'w1': pct(5), 'm1': pct(20), 'm3': pct(60), 'm6': m6}
+    return {'today': pct(1), 'w1': pct(5), 'm1': pct(20), 'm3': pct(60), 'm6': pct(120)}
 
 # ============================================================
 # 成分股
@@ -97,7 +95,7 @@ def members(bk, fid='f3', po=1, n=300):
 def stock_closes(code):
     sid = secid_of(code)
     d = get(f'https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={sid}&klt=101&fqt=1'
-            f'&beg=20260401&end=20991231&fields1=f1,f2,f3&fields2=f51,f53')
+            f'&beg={KLINE_BEG}&end=20991231&fields1=f1,f2,f3&fields2=f51,f53')
     if not d or 'data' not in d or not d['data'] or not d['data'].get('klines'):
         return None
     return [(k.split(',')[0], float(k.split(',')[1])) for k in d['data']['klines']]
@@ -139,11 +137,14 @@ def fetch_stock(st):
             chg = round((closes[-1][1] / closes[-2][1] - 1) * 100, 2)
     # 量比 f50
     q = get(f'http://push2.eastmoney.com/api/qt/stock/get?secid={secid_of(code)}&fields=f50')
-    if q and q.get('data') and q['data'].get('f50') is not None:
-        vr = round(q['data']['f50'] / 100, 2)
+    if q and q.get('data'):
+        f50 = q['data'].get('f50')
+        if isinstance(f50, (int, float)):
+            vr = round(f50 / 100, 2)
+    # closes 反转：最新在前（下游 assemble 用 c[:n] 取最近 n 日，需降序）
     return {'code': code, 'name': name, 'etf': is_etf, 'sector': sector,
             'price': price, 'chg': chg, 'vr': vr,
-            'closes': [c[1] for c in closes] if closes else None}
+            'closes': [c[1] for c in reversed(closes)] if closes else None}
 
 # ============================================================
 # 主流程
@@ -253,11 +254,7 @@ def main():
                     continue
                 c = round((last / cl[-61][1] - 1) * 100, 2)
             else:  # 120日/半年
-                c = None
-                for i, (dt, _) in enumerate(cl):
-                    if dt >= '2026-05-27':
-                        c = round((last / cl[i][1] - 1) * 100, 2)
-                        break
+                c = round((last / cl[-121][1] - 1) * 100, 2) if n >= 121 else None
             if c is not None and (best[1] is None or c > best[1]):
                 best = (sname, c)
         return name, best
