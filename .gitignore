@@ -19,3 +19,27 @@ Thumbs.db
 seed_*.sql
 update_notes*.sql
 sector_codes.txt
+
+# 每日运行中间产物（每日快照/SQL/龙头/个股采集结果，数据已存云数据库，无版本价值，且随天数无限增长）
+final_data_*.json
+sql_raw_*.json
+sql_split_*.json
+sql_base64_*.json
+sql_small_*.json
+sql_del_*.sql
+sql_ins_*.sql
+lead_result_*.json
+leads_*.json
+stocks_*.json
+intl_pools_*.json
+zbp_*.json
+collect_result.json
+ashare_clist.json
+dtpool.json
+breadth_mx.json
+mx_boards.json
+collected.json
+last.json
+stock_result_*.json
+stock_score.json
+lead_stock2.json
